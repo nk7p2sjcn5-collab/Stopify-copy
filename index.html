@@ -406,6 +406,8 @@ function detectAlbumInfo(raw){
   return {album:album||'',track:track,cleanTitle:title};
 }
 
+function sortSongs(){songs.sort((a,b)=>String(a.title).localeCompare(String(b.title),undefined,{sensitivity:'base',numeric:true}));}
+
 function applyAlbums(){
   songs.forEach(s=>{
     if(!s.originalTitle)s.originalTitle=s.title;
@@ -450,7 +452,7 @@ function songRow(song){
 function render(){
   const main=$('main');
   if(currentView==='home'){
-    const allSongs=songs.slice().reverse();
+    const allSongs=songs.slice();
     const albumCount=getAlbums().length;
     main.innerHTML=`
       <h2>Made for you</h2>
@@ -568,7 +570,7 @@ async function playSong(id){
   if(!song)return;
   if(room.mode==='guest'){
     if(room.hostConn&&room.hostConn.open){room.hostConn.send({t:'play-req',songId:id});toast('Song requested 🎶');}
-    else toast('Not connected to the room.');
+    else toast('Host is away. Leave the room (🎙 Share) to listen on your own.');
     return;
   }
   currentId=id;
@@ -587,7 +589,7 @@ async function playSong(id){
     await audio.play();
     updateNow();
   }catch(error){
-    toast('Unable to play this song. Check the file or connection.');
+    toast(error&&error.name==='NotAllowedError'?'Tap ▶ once to start the audio.':'Unable to play this song. Check the file or connection.');
     updateNow();
   }
 }
@@ -986,6 +988,7 @@ function mergeSharedSongs(list){
       songs.push({...m,shared:true,needsFile:!!m.needsFile});
     }
   });
+  sortSongs();
 }
 
 function guestPlay(d){
@@ -1210,12 +1213,37 @@ async function removeDownload(id){
   }catch(error){toast('Could not remove download');}
 }
 
-async function loadDrive(){
+const DRIVE_CACHE_KEY='mymusic-drive-cache-v1';
+function saveDriveCache(files){
+  try{localStorage.setItem(DRIVE_CACHE_KEY,JSON.stringify(files.slice(0,1200).map(f=>({i:f.id,n:f.name}))));}catch(e){}
+}
+function loadDriveCache(){
+  let raw=null;
+  try{raw=JSON.parse(localStorage.getItem(DRIVE_CACHE_KEY)||'null');}catch(e){raw=null;}
+  if(!Array.isArray(raw))return;
+  raw.forEach(f=>{
+    if(!f||!f.i)return;
+    const id='drive_'+f.i;
+    if(songs.some(s=>s.id===id))return;
+    songs.push({
+      id,
+      title:String(f.n||'Song').replace(/\.[^.]+$/,''),
+      artist:'Google Drive',
+      url:'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.i)+'?alt=media&key='+encodeURIComponent(DRIVE_API_KEY),
+      sourceType:'drive',
+      driveId:f.i,
+      cached:true
+    });
+  });
+}
+
+async function loadDrive(opts){
+  const auto=!!(opts&&opts.auto);
   if(!DRIVE_API_KEY||DRIVE_API_KEY==='PASTE_YOUR_GOOGLE_DRIVE_API_KEY_HERE'){
-    toast('Add your Google Drive API key in the HTML first.');
+    if(!auto)toast('Add your Google Drive API key in the HTML first.');
     return;
   }
-  $('driveBtn').textContent='Loading…';
+  $('driveBtn').textContent=auto?'Loading Drive…':'Loading…';
   try{
     let token=null,files=[];
     do{
@@ -1234,6 +1262,7 @@ async function loadDrive(){
     }while(token);
 
     const audioFiles=files.filter(f=>f.mimeType?.startsWith('audio/'));
+    saveDriveCache(audioFiles);
     const newSongs=audioFiles.map(file=>({
       id:'drive_'+file.id,
       title:file.name.replace(/\.[^.]+$/,''),
@@ -1249,14 +1278,16 @@ async function loadDrive(){
       else songs.push(ns);
     });
     applyAlbums();
+    sortSongs();
     queue=songs.slice();
     if(room.mode==='host')room.conns.forEach(sendRoomState);
     render();
-    toast('Loaded '+audioFiles.length+' audio files');
+    $('driveBtn').textContent='✓ Drive';
+    toast('Loaded '+audioFiles.length+' songs from Drive');
   }catch(error){
-    toast('Drive error: '+error.message);
-  }finally{
     $('driveBtn').textContent='Load Drive';
+    if(auto){toast("Couldn't reach Drive — showing saved list. Tap Load Drive to retry.");console.warn('Auto-load Drive failed:',error);}
+    else toast('Drive error: '+error.message);
   }
 }
 
@@ -1277,6 +1308,7 @@ function importFiles(files){
     count++;
   }
   applyAlbums();
+  sortSongs();
   queue=songs.slice();
   if(room.mode==='host')room.conns.forEach(sendRoomState);
   render();
@@ -1391,8 +1423,21 @@ audio.addEventListener('loadedmetadata',()=>{$('duration').textContent=formatTim
 audio.addEventListener('play',()=>{updateNow();if(room.mode==='host')roomBroadcast({t:'play',songId:currentId,pos:audio.currentTime||0,playing:true});});
 audio.addEventListener('pause',()=>{updateNow();if(room.mode==='host')roomBroadcast({t:'pause',pos:audio.currentTime||0});});
 audio.addEventListener('ended',()=>{if(room.mode!=='guest'&&!repeat)nextSong(1);});
+let driveFallbackTried=null;
 audio.addEventListener('error',()=>{
-  if(currentSong())toast('Unable to play audio. Check internet or file access.');
+  const song=currentSong();
+  if(!song)return;
+  const code=audio.error?audio.error.code:0;
+  if(song.sourceType==='drive'&&song.driveId&&(audio.currentSrc||audio.src||'').includes('googleapis.com')&&driveFallbackTried!==song.id){
+    driveFallbackTried=song.id;
+    toast('Switching to backup stream…');
+    audio.src='https://drive.google.com/uc?export=download&id='+encodeURIComponent(song.driveId);
+    audio.play().catch(()=>toast('Unable to play audio. Check internet or file access.'));
+    return;
+  }
+  if(code===2)toast('Network problem while streaming. Check your internet.');
+  else if(code===3||code===4)toast('This audio format is not supported on your device.');
+  else toast('Unable to play audio. Check internet or file access.');
 });
 
 function setupMediaSession(){
@@ -1405,6 +1450,8 @@ function setupMediaSession(){
   try{navigator.mediaSession.setActionHandler('stop',()=>audio.pause());}catch(e){}
 }
 
+window.addEventListener('pageshow',event=>{if(event.persisted&&!songs.length)loadDrive({auto:true});});
+
 (async()=>{
   setupMediaSession();
   initUsers();
@@ -1415,10 +1462,13 @@ function setupMediaSession(){
   }catch(error){
     console.warn('Offline storage unavailable',error);
   }
+  loadDriveCache();
   applyAlbums();
+  sortSongs();
   queue=songs.slice();
   render();
   updateUserBtn();
+  loadDrive({auto:true});
   const roomParam=(location.search.match(/[?&]room=([A-Za-z0-9]+)/)||[])[1];
   if(roomParam){
     setView('share');
