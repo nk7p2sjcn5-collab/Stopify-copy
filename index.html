@@ -12,6 +12,10 @@ body{margin:0;background:var(--bg);color:#fff;font-family:-apple-system,BlinkMac
 button,input{font:inherit}button{border:0;cursor:pointer;color:inherit}
 header{padding:20px 18px 10px;position:sticky;top:0;background:linear-gradient(180deg,#ff2ea622,transparent),#171014f2;backdrop-filter:blur(18px);z-index:5;border-bottom:1px solid #ffffff10}
 .brand{font-size:24px;font-weight:900;letter-spacing:-.8px}.brand span{color:var(--accent)}
+.backbtn{margin:6px 0 0;display:inline-flex;align-items:center;gap:7px;background:#31262d;border:1px solid #42363e;color:#fff;border-radius:30px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;transition:.2s}
+.backbtn:not(:disabled):hover{background:#3a2c34;border-color:var(--accent)}
+.backbtn:not(:disabled):active{transform:scale(.96)}
+.backbtn:disabled{opacity:.4;cursor:default}
 .toprow{display:flex;justify-content:space-between;align-items:center}
 .avatar{width:38px;height:38px;border-radius:50%;color:#13070e;font-weight:900;display:grid;place-items:center}
 header p{color:var(--muted);font-size:13px;margin:6px 0 14px}
@@ -96,6 +100,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 <body>
 <header>
 <div class="toprow"><div class="brand">Music <span>By Prashes</span></div><button class="avatar" id="userBtn">P</button></div>
+<button class="backbtn" id="backBtn" disabled>‹ Back</button>
 <p>Your music, wherever you go.</p>
 <input id="search" class="search" type="search" placeholder="Search songs or artists">
 <div class="actions">
@@ -163,7 +168,7 @@ const DRIVE_API_KEY='AIzaSyCOWKZKJXkoiV6FbQfwUVp-u5OzxX0MhKs';
 const DB_NAME='MyMusicDatabase';
 const $=id=>document.getElementById(id);
 const audio=$('audio');
-let songs=[],currentId=null,currentView='home',activePlaylist=null,activeAlbum=null,activeArtist=null,playlistEditId=null,queue=[],queueIndex=-1,shuffle=false,repeatMode=0,db=null,toastTimer;
+let songs=[],currentId=null,currentView='home',activePlaylist=null,activeAlbum=null,activeArtist=null,playlistEditId=null,queue=[],queueIndex=-1,shuffle=false,repeatMode=0,db=null,toastTimer,viewHistory=[];
 const objectUrls=new Map();
 let users=JSON.parse(localStorage.getItem('mymusic-users')||'[]');
 let currentUserId=localStorage.getItem('mymusic-current-user');
@@ -192,7 +197,9 @@ function storeAudio(mode,op){return new Promise((res,rej)=>{if(!db)return rej(ne
 async function getOfflineBlob(id){return new Promise((res,rej)=>{if(!db)return res(null);const tx=db.transaction('audio','readonly');const req=tx.objectStore('audio').get(id);req.onsuccess=()=>res(req.result?.blob||null);req.onerror=()=>rej(req.error)})}
 async function offlineUrl(s){const b=await getOfflineBlob(s.id);if(!b)return null;if(objectUrls.has(s.id))return objectUrls.get(s.id);const u=URL.createObjectURL(b);objectUrls.set(s.id,u);return u}
 async function loadOfflineSongs(){if(!db)return;const items=await new Promise((res,rej)=>{const tx=db.transaction('audio','readonly');const req=tx.objectStore('audio').getAll();req.onsuccess=()=>res(req.result||[]);req.onerror=()=>rej(req.error)});items.forEach(it=>{downloaded.add(it.id);const ex=songs.find(s=>s.id===it.id);if(ex)ex.offline=true;else songs.push({...it.song,offline:true})});saveDownloads()}
-function setView(v,pid=null){currentView=v;activePlaylist=v==='playlists'?pid:null;activeAlbum=v==='albums'?pid:null;activeArtist=v==='artists'?pid:null;document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===v));document.querySelectorAll('nav button').forEach(el=>{if(el.dataset.view)el.classList.toggle('active',el.dataset.view===v)});render()}
+function setView(v,pid=null,fromBack=false){if(!fromBack&&currentView){const curPid=currentView==='playlists'?activePlaylist:currentView==='albums'?activeAlbum:currentView==='artists'?activeArtist:null;if(currentView!==v||(curPid||null)!==(pid||null)){viewHistory.push({v:currentView,pid:curPid||null});if(viewHistory.length>60)viewHistory.shift()}}currentView=v;activePlaylist=v==='playlists'?pid:null;activeAlbum=v==='albums'?pid:null;activeArtist=v==='artists'?pid:null;document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===v));document.querySelectorAll('nav button').forEach(el=>{if(el.dataset.view)el.classList.toggle('active',el.dataset.view===v)});updateBackBtn();render()}
+function updateBackBtn(){const b=$('backBtn');if(b)b.disabled=!viewHistory.length}
+function goBack(){if(!viewHistory.length)return;const prev=viewHistory.pop();setView(prev.v,prev.pid||null,true);window.scrollTo({top:0,behavior:'smooth'})}
 function matches(s,q){q=(q||'').trim().toLowerCase();return !q||(s.title+' '+s.artist+' '+(s.album||'')).toLowerCase().includes(q)}
 function getVisibleSongs(){let list=songs.filter(s=>matches(s,$('search').value));if(currentView==='liked')list=list.filter(s=>liked.has(s.id));if(currentView==='offline')list=list.filter(s=>downloaded.has(s.id)||s.offline);if(currentView==='albums')list=list.filter(s=>albumKey(s)===activeAlbum);if(currentView==='artists')list=list.filter(s=>artistNames(s).some(n=>n.toLowerCase()===activeArtist));if(currentView==='playlists'){const p=playlists.find(x=>x.id===activePlaylist);list=p?p.songIds.map(id=>songs.find(s=>s.id===id)).filter(Boolean).filter(s=>matches(s,$('search').value)):[]}return list}
 const SITE_JUNK=/(www\.\S+|freshmaza|downloadming|pagalworld|pagalsong|djyoungster|mr-jatt|jatt\.fm|wapking|djmaza|songs\.pk|webmusic|musica\.in|skmedia|riser)/ig;
@@ -346,7 +353,7 @@ function importFiles(files){let c=0;for(const f of files){if(!f.type.startsWith(
 $('playlistForm').addEventListener('submit',e=>{e.preventDefault();const n=$('playlistName').value.trim();if(!n)return;if(playlistEditId){const p=playlists.find(x=>x.id===playlistEditId);if(p)p.name=n}else playlists.push({id:'pl_'+makeId(),name:n,songIds:[]});savePlaylists();$('playlistDialog').close();playlistEditId=null;render();toast('Saved')});
 $('cancelDialog').onclick=()=>$('playlistDialog').close();$('closeAdd').onclick=()=>$('addDialog').close();
 $('fileInput').addEventListener('change',e=>{importFiles([...e.target.files]);e.target.value=''});
-$('localBtn').onclick=()=>$('fileInput').click();$('driveBtn').onclick=loadDrive;
+$('backBtn').onclick=goBack;$('localBtn').onclick=()=>$('fileInput').click();$('driveBtn').onclick=loadDrive;
 $('userBtn').onclick=()=>{renderUserDialog();$('userDialog').showModal()};$('closeUser').onclick=()=>$('userDialog').close();$('addUserBtn').onclick=()=>$('userCreateDialog').showModal();$('cancelUserCreate').onclick=()=>$('userCreateDialog').close();
 $('userCreateForm').addEventListener('submit',e=>{e.preventDefault();const n=$('userName').value.trim();if(!n)return;const u={id:'u_'+makeId(),name:n,createdAt:Date.now()};users.push(u);localStorage.setItem('mymusic-users',JSON.stringify(users));localStorage.setItem(userKey('mymusic-liked',u.id),'[]');localStorage.setItem(userKey('mymusic-playlists',u.id),'[]');localStorage.setItem(userKey('mymusic-downloaded',u.id),'[]');$('userCreateDialog').close();$('userName').value='';$('userDialog').close();switchUser(u.id)});
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{$('search').value.trim()?setView('search'):render()},250)});
@@ -371,7 +378,7 @@ audio.addEventListener('error',()=>{const s=currentSong();if(!s)return;if(s.sour
 function setupMediaSession(){if(!('mediaSession' in navigator))return;try{navigator.mediaSession.setActionHandler('play',()=>audio.play().catch(()=>{}))}catch(e){}try{navigator.mediaSession.setActionHandler('pause',()=>audio.pause())}catch(e){}try{navigator.mediaSession.setActionHandler('previoustrack',()=>nextSong(-1))}catch(e){}try{navigator.mediaSession.setActionHandler('nexttrack',()=>nextSong(1))}catch(e){}try{navigator.mediaSession.setActionHandler('seekto',d=>{if(d?.seekTime!=null)audio.currentTime=d.seekTime})}catch(e){}try{navigator.mediaSession.setActionHandler('stop',()=>audio.pause())}catch(e){}}
 document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();togglePlayback()}if(e.code==='ArrowRight')nextSong(1);if(e.code==='ArrowLeft')nextSong(-1)});
 window.addEventListener('pageshow',e=>{if(e.persisted&&!songs.length)loadDrive({auto:true})});
-(async()=>{setupMediaSession();initUsers();loadUserData();try{await openDB();await loadOfflineSongs()}catch(e){console.warn(e)}loadDriveCache();applyAlbums();sortSongs();queue=songs.slice();render();updateUserBtn();updateNow();loadDrive({auto:true});const roomParam=(location.search.match(/[?&]room=([A-Za-z0-9]+)/)||[])[1];if(roomParam){setView('share');setTimeout(()=>{if($('joinCode'))$('joinCode').value=roomParam.toUpperCase();joinRoom(roomParam.toUpperCase())},600)}else{const h=sessionStorage.getItem('mymusic-room-host'),g=sessionStorage.getItem('mymusic-room-guest');if(h){setView('share');setTimeout(()=>createRoom(0,h),600)}else if(g){setView('share');setTimeout(()=>joinRoom(g),600)}}})();
+(async()=>{setupMediaSession();initUsers();loadUserData();try{await openDB();await loadOfflineSongs()}catch(e){console.warn(e)}loadDriveCache();applyAlbums();sortSongs();queue=songs.slice();render();updateUserBtn();updateBackBtn();updateNow();loadDrive({auto:true});const roomParam=(location.search.match(/[?&]room=([A-Za-z0-9]+)/)||[])[1];if(roomParam){setView('share');setTimeout(()=>{if($('joinCode'))$('joinCode').value=roomParam.toUpperCase();joinRoom(roomParam.toUpperCase())},600)}else{const h=sessionStorage.getItem('mymusic-room-host'),g=sessionStorage.getItem('mymusic-room-guest');if(h){setView('share');setTimeout(()=>createRoom(0,h),600)}else if(g){setView('share');setTimeout(()=>joinRoom(g),600)}}})();
 </script>
 </body>
 </html>
