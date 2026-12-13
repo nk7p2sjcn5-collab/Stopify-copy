@@ -225,7 +225,7 @@ function setLyrOffset(id,v){v=Math.max(-10,Math.min(10,Math.round(v*2)/2));if(v)
 function startLyrLoop(){if(!lyrRaf)lyrRaf=requestAnimationFrame(lyrLoop)}
 function stopLyrLoop(){if(lyrRaf){cancelAnimationFrame(lyrRaf);lyrRaf=null}}
 function lyrLoop(){if($('lyricsView').style.display==='none'){lyrRaf=null;return}syncLyrics();lyrRaf=requestAnimationFrame(lyrLoop)}
-function rampVolume(to,dur=400){const from=audio.volume,start=performance.now();cancelAnimationFrame(rampVolume._raf);function step(now){const p=Math.min(1,(now-start)/dur);audio.volume=from+(to-from)*p;if(p<1)rampVolume._raf=requestAnimationFrame(step)}rampVolume._raf=requestAnimationFrame(step)}
+function rampVolume(to,dur=400){const from=audio.volume,start=performance.now();cancelAnimationFrame(rampVolume._raf);function step(now){const p=Math.max(0,Math.min(1,(now-start)/dur));try{audio.volume=Math.max(0,Math.min(1,from+(to-from)*p))}catch(e){}if(p<1)rampVolume._raf=requestAnimationFrame(step)}rampVolume._raf=requestAnimationFrame(step)}
 function preloadNext(){try{if(shuffle)return;let n=queueIndex+1;if(n>=queue.length)n=repeatMode===1?0:-1;if(n>=0&&queue[n]?.url&&!queue[n].file){const a=new Audio();a.preload='auto';a.src=queue[n].url}}catch(e){}}
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('audio'))r.result.createObjectStore('audio',{keyPath:'id'})};r.onsuccess=()=>{db=r.result;res(db)};r.onerror=()=>rej(r.error)})}
 function storeAudio(mode,op){return new Promise((res,rej)=>{if(!db)return rej(new Error('no db'));const tx=db.transaction('audio',mode);const req=op(tx.objectStore('audio'));tx.oncomplete=()=>res(req?.result);tx.onerror=()=>rej(tx.error)})}
@@ -283,13 +283,13 @@ function render(){
  else{
   const list=getVisibleSongs();const playlist=playlists.find(p=>p.id===activePlaylist);const album=currentView==='albums'?getAlbums().find(a=>a.key===activeAlbum):null;const artist=currentView==='artists'?getArtists().find(a=>a.key===activeArtist):null;
   const title=currentView==='liked'?'Liked Songs':currentView==='offline'?'Downloads':currentView==='search'?'Search':currentView==='albums'?(album?album.name:'Albums'):currentView==='artists'?(artist?artist.name:'Artists'):playlist?.name||'Songs';
-  main.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><h2>${escapeHTML(title)}</h2>${currentView==='playlists'&&playlist?'<button class="pill" id="renamePlaylist">Rename</button>':''}</div>${currentView==='playlists'&&playlist?'<button class="pill" id="playPlaylist">▶ Play playlist</button>':''}${currentView==='albums'&&album?'<button class="pill" id="playAlbum">▶ Play album</button>':''}${currentView==='artists'&&artist?'<button class="pill" id="playArtist">▶ Play artist</button>':''}<div>${list.map(songRow).join('')}</div>${list.length?'':'<p class="empty">No songs found.</p>'}`;
+  main.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><h2>${escapeHTML(title)}</h2>${currentView==='playlists'&&playlist?'<button class="pill" id="renamePlaylist">Rename</button>':''}</div>${currentView==='playlists'&&playlist?'<button class="pill" id="playPlaylist">▶ Play playlist</button>':''}${currentView==='albums'&&album?'<button class="pill" id="playAlbum">▶ Play album</button>':''}${currentView==='artists'&&artist?'<button class="pill" id="playArtist">▶ Play artist</button>':''}${currentView==='albums'&&album?'<p class="empty" style="padding:6px 2px">Tap any song — the rest of this album keeps playing in order.</p>':''}${currentView==='artists'&&artist?'<p class="empty" style="padding:6px 2px">Tap any song — more songs by this artist keep playing in order.</p>':''}<div>${list.map(songRow).join('')}</div>${list.length?'':'<p class="empty">No songs found.</p>'}`;
  }
  bindButtons();updateMini();
 }
 function bindButtons(){
  document.querySelectorAll('[data-view]').forEach(el=>el.onclick=()=>setView(el.dataset.view));
- document.querySelectorAll('[data-play]').forEach(el=>el.onclick=()=>playSong(el.dataset.play));
+ document.querySelectorAll('[data-play]').forEach(el=>el.onclick=()=>startFromContext(el.dataset.play));
  document.querySelectorAll('[data-like]').forEach(el=>el.onclick=e=>{e.stopPropagation();toggleLike(el.dataset.like)});
  document.querySelectorAll('[data-add]').forEach(el=>el.onclick=()=>showAddToPlaylist(el.dataset.add));
  document.querySelectorAll('[data-more]').forEach(el=>el.onclick=()=>songOptions(el.dataset.more));
@@ -298,21 +298,31 @@ function bindButtons(){
  document.querySelectorAll('[data-delete]').forEach(el=>el.onclick=()=>deletePlaylist(el.dataset.delete));
  $('createPlaylist')?.addEventListener('click',()=>openPlaylistDialog());
  $('renamePlaylist')?.addEventListener('click',()=>openPlaylistDialog(activePlaylist));
- $('playPlaylist')?.addEventListener('click',()=>{const pl=playlists.find(p=>p.id===activePlaylist);queue=pl?pl.songIds.map(id=>songs.find(s=>s.id===id)).filter(Boolean):[];queueIndex=0;queue.length?playSong(queue[0].id):toast('Playlist is empty')});
+ $('playPlaylist')?.addEventListener('click',()=>{const pl=playlists.find(p=>p.id===activePlaylist);queue=pl?pl.songIds.map(id=>songs.find(s=>s.id===id)).filter(Boolean):[];queueIndex=0;queue.length?(playSong(queue[0].id),toast('Playing from playlist '+(pl?pl.name:''))):toast('Playlist is empty')});
  document.querySelectorAll('[data-albumcard]').forEach(el=>el.onclick=()=>setView('albums',el.dataset.albumcard));
  document.querySelectorAll('[data-artistcard]').forEach(el=>el.onclick=()=>setView('artists',el.dataset.artistcard));
- $('playAlbum')?.addEventListener('click',()=>{const al=getAlbums().find(a=>a.key===activeAlbum);queue=al?al.songs.slice():[];queueIndex=0;queue.length?playSong(queue[0].id):toast('Album is empty')});
- $('playArtist')?.addEventListener('click',()=>{const ar=getArtists().find(a=>a.key===activeArtist);queue=ar?ar.songs.slice():[];queueIndex=0;queue.length?playSong(queue[0].id):toast('No songs')});
+ $('playAlbum')?.addEventListener('click',()=>{const al=getAlbums().find(a=>a.key===activeAlbum);queue=al?al.songs.slice():[];queueIndex=0;queue.length?(playSong(queue[0].id),toast('Playing from album '+(al?al.name:''))):toast('Album is empty')});
+ $('playArtist')?.addEventListener('click',()=>{const ar=getArtists().find(a=>a.key===activeArtist);queue=ar?ar.songs.slice():[];queueIndex=0;queue.length?(playSong(queue[0].id),toast('Playing from artist '+(ar?ar.name:''))):toast('No songs')});
 }
 function toggleLike(id){liked.has(id)?liked.delete(id):liked.add(id);saveLikes();render();updateNow();toast(liked.has(id)?'Added to Liked Songs':'Removed from Liked Songs')}
 function refreshRows(){document.querySelectorAll('[data-row]').forEach(r=>r.classList.toggle('playing',r.dataset.row===currentId))}
 function updateMini(){const s=currentSong();$('mini').style.display=s?'flex':'none';if(!s)return;$('miniCover').src=art(s);$('miniTitle').textContent=s.title;$('miniArtist').textContent=s.artist||'Unknown artist';$('miniLike').textContent=liked.has(s.id)?'♥':'♡';$('miniLike').classList.toggle('liked',liked.has(s.id));$('miniPlay').textContent=audio.paused?'▶':'❚❚';refreshRows()}
 function updateNow(){const s=currentSong();if(!s)return;$('nowCover').src=art(s);$('nowBg').style.backgroundImage=`url(${art(s)})`;$('nowTitle').textContent=s.title;$('nowArtist').textContent=s.artist||'Unknown artist';$('nowLike').textContent=liked.has(s.id)?'♥':'♡';$('nowLike').classList.toggle('liked',liked.has(s.id));$('downloadBtn').textContent=downloaded.has(s.id)?'✓ Downloaded':'↓ Download';$('bigPlay').textContent=audio.paused?'▶':'❚❚';$('shuffleBtn').classList.toggle('on',shuffle);$('repeatBtn').classList.toggle('on',repeatMode!==0);$('repeatBtn').textContent=repeatMode===2?'🔂':'🔁';$('speedBtn').textContent=(speeds[speedIdx]||1)+'x';$('volumeRange').value=Math.round(targetVolume*100);if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist||'',album:s.album||'Music By Prashes',artwork:[{src:art(s),sizes:'512x512',type:'image/png'}]});navigator.mediaSession.playbackState=audio.paused?'paused':'playing'}catch(e){}}if($('lyricsView').style.display!=='none'){const _cs=currentSong();if(_cs&&_cs.id!==lyrSongId)renderLyrics()}updateMini()}
+function contextQueue(id){
+ let list=null,name='';
+ if(currentView==='albums'&&activeAlbum){const al=getAlbums().find(a=>a.key===activeAlbum);if(al){list=al.songs.slice();name='album '+(al.name||'')}}
+ else if(currentView==='artists'&&activeArtist){const ar=getArtists().find(a=>a.key===activeArtist);if(ar){list=ar.songs.slice();name='artist '+(ar.name||'')}}
+ else if(currentView==='playlists'&&activePlaylist){const pl=playlists.find(p=>p.id===activePlaylist);if(pl){list=pl.songIds.map(sid=>songs.find(s=>s.id===sid)).filter(Boolean);name='playlist '+(pl.name||'')}}
+ else if(currentView==='liked'){list=songs.filter(s=>liked.has(s.id));name='Liked Songs'}
+ if(!list||!list.some(s=>s.id===id))return null;
+ return{list:list,name:name}
+}
+function startFromContext(id){const c=contextQueue(id);if(c){const same=queue.length===c.list.length&&queue.every((s,i)=>s.id===c.list[i].id);queue=c.list;if(!same&&room.mode!=='guest')toast('Playing from '+c.name)}playSong(id)}
 async function playSong(id){
  const song=songs.find(s=>s.id===id);if(!song)return;
  if(room.mode==='guest'){if(room.hostConn?.open){room.hostConn.send({t:'play-req',songId:id});toast('Song requested 🎶')}else toast('Host is away.');return}
  const isSame=currentId===id;
- currentId=id;if(!queue.length)queue=songs.slice();const idx=queue.findIndex(s=>s.id===id);if(idx>=0)queueIndex=idx;
+ currentId=id;if(!queue.length)queue=songs.slice();let idx=queue.findIndex(s=>s.id===id);if(idx<0){queue=songs.slice();idx=queue.findIndex(s=>s.id===id)}if(idx>=0)queueIndex=idx;
  const doPlay=async()=>{
   try{let source=song.url;if(downloaded.has(id)){const saved=await offlineUrl(song);if(saved)source=saved}if(!source)return toast('No audio source found');
   if(audio.src!==source)audio.src=source;
@@ -377,7 +387,7 @@ function renderShareView(main){
  else if(room.mode==='guest'){const names=room.guestList||[];const host=room.hostName||'Host';main.innerHTML=`<h2>Listening together 🎧</h2><p class="empty">You're in room <strong style="color:var(--accent)">${escapeHTML(room.code)}</strong>. Host controls music.</p><h2>Listeners · ${names.length+1}</h2><div class="guestline"><span class="avatar" style="background:${avatarColor(host)}">${initialOf(host)}</span><div class="details"><strong>${escapeHTML(host)}</strong><small>Host</small></div></div>${names.map(n=>`<div class="guestline"><span class="avatar" style="background:${avatarColor(n)}">${initialOf(n)}</span><div class="details"><strong>${escapeHTML(n)}</strong><small>Listening</small></div></div>`).join('')}<div style="height:16px"></div><button class="secondary" id="leaveRoomBtn" style="width:100%;padding:13px;border-radius:12px">Leave room</button>`;$('leaveRoomBtn').onclick=()=>leaveRoom()}
  else{main.innerHTML=`<h2>Share music 🎙</h2><p class="empty">Create a room and friends hear the same song at the same moment.</p><div class="sharegrid"><button class="sharebig" id="createRoomBtn"><h3>🎵 Create a room</h3><p>You control the music. Friends join with a 5-letter code.</p></button><div class="sharebig"><h3>🔗 Join a room</h3><p>Got a code? Enter it and the party starts.</p><form id="joinForm" class="joinrow"><input id="joinCode" placeholder="CODE" maxlength="5" autocomplete="off"><button type="submit" class="primary" style="border-radius:11px;padding:0 18px">Join</button></form></div></div>`;$('createRoomBtn').onclick=()=>createRoom();$('joinForm').addEventListener('submit',e=>{e.preventDefault();joinRoom($('joinCode').value)})}
 }
-function songOptions(id){const s=songs.find(x=>x.id===id);if(!s)return;const a=prompt('Options for '+s.title+':\n1=Play 2=Download 3=Add to playlist 4=Remove download');if(a==='1')playSong(id);if(a==='2')downloadSong(id);if(a==='3')showAddToPlaylist(id);if(a==='4')removeDownload(id)}
+function songOptions(id){const s=songs.find(x=>x.id===id);if(!s)return;const a=prompt('Options for '+s.title+':\n1=Play 2=Download 3=Add to playlist 4=Remove download');if(a==='1')startFromContext(id);if(a==='2')downloadSong(id);if(a==='3')showAddToPlaylist(id);if(a==='4')removeDownload(id)}
 async function downloadSong(id){const s=songs.find(x=>x.id===id);if(!s||downloaded.has(id))return downloaded.has(id)&&toast('Already downloaded');try{toast('Downloading…');let blob=s.file instanceof File?s.file:(s.blob||await (await fetch(s.url)).blob());if(!blob.size)throw 0;await storeAudio('readwrite',st=>st.put({id,song:{id:s.id,title:s.title,artist:s.artist,artwork:s.artwork,url:s.url,sourceType:s.sourceType,originalTitle:s.originalTitle,album:s.album,trackNo:s.trackNo},blob}));downloaded.add(id);s.offline=true;saveDownloads();render();updateNow();toast('Saved for offline')}catch(e){toast('Download failed')}}
 async function removeDownload(id){try{await storeAudio('readwrite',st=>st.delete(id));downloaded.delete(id);saveDownloads();if(objectUrls.has(id)){URL.revokeObjectURL(objectUrls.get(id));objectUrls.delete(id)}const s=songs.find(x=>x.id===id);if(s)s.offline=false;render();updateNow();toast('Download removed')}catch(e){toast('Could not remove')}}
 const DRIVE_CACHE_KEY='mymusic-drive-cache-v1';
